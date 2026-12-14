@@ -1,0 +1,47 @@
+name: Doblaje
+# Desde el móvil (14-dic-2026): GitHub → zykmm/kae-datos → Actions → «Doblaje» → Run workflow. Apaga una web de doblaje
+# para TODAS las apps (si cae o sirve basura) o la vuelve a encender. Con el PC apagado también.
+on:
+  workflow_dispatch:
+    inputs:
+      web:
+        description: 'Web de doblaje'
+        required: true
+        type: choice
+        options:
+          - latanime
+        default: latanime
+      accion:
+        description: 'apagar = los teléfonos no le piden nada · encender = vuelve'
+        required: true
+        type: choice
+        options:
+          - apagar
+          - encender
+        default: apagar
+permissions:
+  contents: write
+concurrency: datos
+jobs:
+  cambiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install cryptography
+      - name: Firmar la config
+        env:
+          CLAVE_DATOS: ${{ secrets.CLAVE_DATOS }}
+          WEB: ${{ github.event.inputs.web }}
+          ACCION: ${{ github.event.inputs.accion }}
+        run: python3 nube/cambiar_doblaje.py "$WEB" "$ACCION"
+      - name: Publicar
+        env:
+          WEB: ${{ github.event.inputs.web }}
+          ACCION: ${{ github.event.inputs.accion }}
+        run: |
+          git config user.name kae
+          git config user.email kae@users.noreply.github.com
+          git add datos.json
+          git commit -m "doblaje $WEB: $ACCION"
+          git push

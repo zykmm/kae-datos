@@ -1,8 +1,9 @@
 name: Vigía de AnimeAV1
-# Cada 2 h, en los servidores de GitHub (gratis en repos públicos; no necesita el PC encendido).
+# Cada 30 min (antes 2 h; 14-dic-2026: ahora también se cura solo, ver nube/autocuracion.py), en los servidores de
+# GitHub (gratis en repos públicos; no necesita el PC encendido).
 on:
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '7,37 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -10,16 +11,18 @@ concurrency: datos
 jobs:
   vigia:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
-      - name: Comprobar AnimeAV1
+      - run: pip install cryptography
+      - name: Comprobar AnimeAV1 (y curar dominios y fuente)
         env:
           NTFY_TEMA: ${{ secrets.NTFY_TEMA }}
+          CLAVE_DATOS: ${{ secrets.CLAVE_DATOS }}
         run: python3 nube/vigia_nube.py
       - name: Guardar el estado si cambió
         run: |
           git config user.name kae
           git config user.email kae@users.noreply.github.com
-          git add nube/estado.json 2>/dev/null || true
+          git add nube/estado.json datos.json 2>/dev/null || true
           git diff --cached --quiet || (git commit -m "vigía: estado" && git push)

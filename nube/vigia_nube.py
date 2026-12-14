@@ -1,8 +1,12 @@
-"""Vigía EN LA NUBE (GitHub Actions, cada 2 h; funciona con el PC de Alexis apagado). 24-oct-2026.
+"""Vigía EN LA NUBE (GitHub Actions; funciona con el PC de Alexis apagado). 24-oct-2026.
 
 Comprueba que AnimeAV1 se sigue leyendo como lo lee Kae (catálogo, ficha, episodio con servidores conocidos) y que
 el dominio no se mudó. Si el estado CAMBIA (deja de funcionar o vuelve) avisa al móvil por ntfy (secreto NTFY_TEMA).
 El estado se guarda en `nube/estado.json` del propio repo (lo sube el workflow).
+
+14-dic-2026, AUTOCURACIÓN (`autocuracion.py`, cada 30 min): si una web se muda (AnimeAV1, JKAnime o Latanime) firma el
+dominio nuevo en `datos.json`; si AnimeAV1 cae y JKAnime contesta, pasa todas las apps a JKAnime y las devuelve cuando
+AnimeAV1 vuelve. Firma con el secreto CLAVE_DATOS (`firma.py`). Sin él, solo avisa, como antes.
 """
 import json
 import time
@@ -10,6 +14,8 @@ import os
 import pathlib
 import re
 import urllib.request
+
+import autocuracion
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'
 SERVIDORES = ('HLS', 'Voe', 'UPNShare', 'MP4Upload', 'Mp4Upload')
@@ -73,13 +79,51 @@ def avisar(titulo, texto, boton=None):
     urllib.request.urlopen(req, timeout=20).read()
 
 
+def caida_confirmada(base):
+    """Sigue sin contestar al minuto y a los 3 minutos: caída, no lentitud pasajera (como el vigía del PC)."""
+    for espera in (60, 120):
+        time.sleep(espera)
+        if autocuracion.responde('animeav1', base):
+            return False
+    return True
+
+
+def autocurar(antes, base, caido):
+    """Dominios nuevos y respaldo automático (ver autocuracion.py). Devuelve los cambios firmados (lista legible)."""
+    if not os.environ.get('CLAVE_DATOS'):
+        return []
+    import firma
+    cfg = firma.leer_cfg()
+    dominios = {}
+    for sitio, dominio in autocuracion.dominios_de(cfg).items():
+        nuevo = autocuracion.mudanza(sitio, dominio)
+        # AnimeAV1 en el dominio nuevo tiene que leerse IGUAL (catálogo, ficha, episodio): si no, solo se avisa.
+        if nuevo and (sitio != 'animeav1' or not [f for f in comprobar(nuevo) if 'redirige' not in f]):
+            dominios[sitio] = nuevo
+    jk_bien = autocuracion.responde('jkanime', dominios.get('jkanime') or autocuracion.dominios_de(cfg)['jkanime'])
+    activa = (cfg.get('fuente') or {}).get('activa', 'animeav1')
+    fuente = autocuracion.decidir_respaldo(antes, activa, not caido, jk_bien, auto=cfg.get('autoRespaldo', True))
+    cfg, cambios = autocuracion.aplicar(cfg, dominios=dominios, fuente=fuente)
+    if cambios:
+        firma.guardar_cfg(cfg)
+        avisar('Kae: cambio automatico', 'El vigía de la nube cambió para todas las apps:\n' + '\n'.join(cambios),
+               boton='Cambiar fuente a mano')
+    return cambios
+
+
 def main():
     base = dominio_actual()
+    caido = False
     try:
         fallos = comprobar(base)
     except OSError as e:
         fallos = [f'sin respuesta de {base}: {e}']
+        caido = caida_confirmada(base)
     antes = json.loads(ESTADO.read_text()) if ESTADO.exists() else {'fallos': []}
+    cambios = autocurar(antes, base, caido)
+    if cambios:
+        antes['cambios'] = cambios
+    ESTADO.write_text(json.dumps(antes, ensure_ascii=False), encoding='utf-8')
     if fallos != antes.get('fallos'):
         caido = any(f.startswith('sin respuesta') for f in fallos)
         if fallos:
@@ -88,7 +132,8 @@ def main():
         else:
             avisar('Kae: todo bien otra vez', f'AnimeAV1 ({base}) se lee bien. Si pasaste las apps a respaldo: botón → '
                    'Run workflow → fuente: animeav1.', boton='Volver a AnimeAV1')
-        ESTADO.write_text(json.dumps({'fallos': fallos}, ensure_ascii=False), encoding='utf-8')
+        antes['fallos'] = fallos
+        ESTADO.write_text(json.dumps(antes, ensure_ascii=False), encoding='utf-8')
     print('OK' if not fallos else 'FALLOS: ' + ' | '.join(fallos))
 
 

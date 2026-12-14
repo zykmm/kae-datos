@@ -1,0 +1,43 @@
+name: Servidor
+# Desde el móvil (14-dic-2026): GitHub → zykmm/kae-datos → Actions → «Servidor» → Run workflow. Apaga un servidor de vídeo
+# (voe, mp4upload, filemoon…: un trozo de su nombre o dominio) para TODAS las apps, o lo vuelve a encender.
+on:
+  workflow_dispatch:
+    inputs:
+      servidor:
+        description: 'Servidor (trozo del nombre o del dominio, 3+ letras)'
+        required: true
+      accion:
+        description: 'apagar = no se lista ni se prueba · encender = vuelve'
+        required: true
+        type: choice
+        options:
+          - apagar
+          - encender
+        default: apagar
+permissions:
+  contents: write
+concurrency: datos
+jobs:
+  cambiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install cryptography
+      - name: Firmar la config
+        env:
+          CLAVE_DATOS: ${{ secrets.CLAVE_DATOS }}
+          SERVIDOR: ${{ github.event.inputs.servidor }}
+          ACCION: ${{ github.event.inputs.accion }}
+        run: python3 nube/cambiar_servidor.py "$SERVIDOR" "$ACCION"
+      - name: Publicar
+        env:
+          SERVIDOR: ${{ github.event.inputs.servidor }}
+          ACCION: ${{ github.event.inputs.accion }}
+        run: |
+          git config user.name kae
+          git config user.email kae@users.noreply.github.com
+          git add datos.json
+          git commit -m "servidor $SERVIDOR: $ACCION"
+          git push

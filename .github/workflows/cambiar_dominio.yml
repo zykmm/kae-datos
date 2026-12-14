@@ -1,11 +1,21 @@
 name: Cambiar dominio
-# Desde el móvil: GitHub → zykmm/kae-datos → Actions → «Cambiar dominio» → Run workflow → escribe el dominio nuevo.
-# Firma la config con el secreto CLAVE_DATOS y la publica aquí; los teléfonos la toman en ≤ 6 h (o al abrir la app).
+# Desde el móvil: GitHub → zykmm/kae-datos → Actions → «Cambiar dominio» → Run workflow → web y dominio nuevo.
+# 14-dic-2026: vale para AnimeAV1, JKAnime (respaldo) y Latanime (doblajes). Firma la config con el secreto CLAVE_DATOS y
+# la publica aquí; los teléfonos la toman en ≤ 1 h (o al momento si notan la web caída).
 on:
   workflow_dispatch:
     inputs:
+      web:
+        description: 'Qué web se mudó'
+        required: true
+        type: choice
+        options:
+          - animeav1
+          - jkanime
+          - latanime
+        default: animeav1
       dominio:
-        description: 'Dominio nuevo de AnimeAV1 (con https://)'
+        description: 'Dominio nuevo (con https://)'
         required: true
 permissions:
   contents: write
@@ -20,11 +30,16 @@ jobs:
       - name: Firmar la config con el dominio nuevo
         env:
           CLAVE_DATOS: ${{ secrets.CLAVE_DATOS }}
-        run: python3 nube/cambiar_dominio.py "${{ github.event.inputs.dominio }}"
+          WEB: ${{ github.event.inputs.web }}
+          DOMINIO: ${{ github.event.inputs.dominio }}
+        run: python3 nube/cambiar_dominio.py "$WEB" "$DOMINIO"
       - name: Publicar
+        env:
+          WEB: ${{ github.event.inputs.web }}
+          DOMINIO: ${{ github.event.inputs.dominio }}
         run: |
           git config user.name kae
           git config user.email kae@users.noreply.github.com
           git add datos.json
-          git commit -m "dominio: ${{ github.event.inputs.dominio }}"
+          git commit -m "dominio de $WEB: $DOMINIO"
           git push
