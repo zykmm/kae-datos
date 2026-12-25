@@ -9,17 +9,10 @@ la fuente de aquí (`adoptar_cambios_nube`) para no pisarla.
 `"fuente": {"activa": "jkanime"}` = respaldo; sin `activa` (o `"animeav1"`) = lo normal. El resto de `"fuente"` (p. ej.
 el dominio de JKAnime) se conserva.
 """
-import base64
-import json
-import os
-import pathlib
 import sys
-import time
 
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+import firma
 
-DATOS = pathlib.Path(__file__).resolve().parent.parent / 'datos.json'
 FUENTES = ('jkanime', 'animeav1')
 
 
@@ -39,14 +32,7 @@ def main():
     fuente = sys.argv[1].strip().lower()
     if fuente not in FUENTES:
         sys.exit(f'fuente no válida: {fuente} (vale: {", ".join(FUENTES)})')
-    datos = json.loads(DATOS.read_text(encoding='utf-8'))
-    cfg = con_fuente(json.loads(datos['cuerpo']), fuente)
-    cfg['emitido'] = int(time.time())
-    cuerpo = json.dumps(cfg, ensure_ascii=False, separators=(',', ':'))
-    clave = serialization.load_pem_private_key(os.environ['CLAVE_DATOS'].encode(), password=None)
-    firma = clave.sign(cuerpo.encode('utf-8'), ec.ECDSA(hashes.SHA256()))
-    clave.public_key().verify(firma, cuerpo.encode('utf-8'), ec.ECDSA(hashes.SHA256()))
-    DATOS.write_text(json.dumps({'cuerpo': cuerpo, 'firma': base64.b64encode(firma).decode()}), encoding='utf-8')
+    firma.guardar_cfg(con_fuente(firma.leer_cfg(), fuente))
     print(f'fuente de todas las apps: {fuente}')
 
 

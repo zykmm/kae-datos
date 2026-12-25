@@ -8,6 +8,7 @@ El estado se guarda en `nube/estado.json` del propio repo (lo sube el workflow).
 dominio nuevo en `datos.json`; si AnimeAV1 cae y JKAnime contesta, pasa todas las apps a JKAnime y las devuelve cuando
 AnimeAV1 vuelve. Firma con el secreto CLAVE_DATOS (`firma.py`). Sin él, solo avisa, como antes.
 """
+import calendar
 import json
 import time
 import os
@@ -21,6 +22,10 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 SERVIDORES = ('HLS', 'Voe', 'UPNShare', 'MP4Upload', 'Mp4Upload')
 AQUI = pathlib.Path(__file__).resolve().parent
 ESTADO = AQUI / 'estado.json'
+# Lo que publican cada noche los trabajos de kae-app (repositorio privado: si se acaban sus minutos o se revoca la llave,
+# dejan de correr sin que nada falle a la vista). Este repositorio es público y sigue funcionando.
+NOCTURNOS = ('generos', 'portadas', 'franquicias')
+DATOS_VIEJOS_DIAS = 14
 
 
 def get(url, intentos=3):
@@ -38,7 +43,7 @@ def get(url, intentos=3):
 
 def dominio_actual():
     datos = json.loads((AQUI.parent / 'datos.json').read_text(encoding='utf-8'))
-    return json.loads(datos['cuerpo']).get('animeav1') or 'https://animeav1.com'
+    return (json.loads(datos['cuerpo']).get('animeav1') or 'https://animeav1.com').rstrip('/')   # ver cambiar_dominio.py
 
 
 def comprobar(base):
@@ -79,6 +84,51 @@ def avisar(titulo, texto, boton=None):
     urllib.request.urlopen(req, timeout=20).read()
 
 
+def claves(fallos):
+    """Qué falla, sin lo que cambia de una vuelta a otra (el anime mirado, el texto del error): si no, avisaba cada 2 h de lo
+    mismo. A dónde redirige el sitio sí importa. Igual que en vigia.py."""
+    return [f if f.startswith('el sitio') else f.split()[0] for f in fallos]
+
+
+def leer_estado():
+    try:
+        return json.loads(ESTADO.read_text(encoding='utf-8'))
+    except (OSError, ValueError):   # no está o quedó ilegible: como la primera vez
+        return {'fallos': []}
+
+
+def dias_sin_publicar():
+    """Días desde el último cambio de cualquiera de los datos nocturnos, o None si no se pudo saber."""
+    fechas = []
+    for carpeta in NOCTURNOS:
+        try:
+            _, texto = get(f'https://api.github.com/repos/zykmm/kae-datos/commits?path={carpeta}&per_page=1', intentos=1)
+            commits = json.loads(texto)
+            if commits:
+                fechas.append(calendar.timegm(time.strptime(commits[0]['commit']['committer']['date'], '%Y-%m-%dT%H:%M:%SZ')))
+        except (OSError, ValueError, KeyError, TypeError):   # sin red o sin cupo de la API: no dice nada de los datos
+            return None
+    return (time.time() - max(fechas)) / 86400 if fechas else None
+
+
+def revisar_datos(antes):
+    """Una vez al día (la vuelta de las 14 h UTC): ¿llevan semanas sin cambiar? Avisa una sola vez. Devuelve el estado con la
+    marca puesta o quitada."""
+    if time.gmtime().tm_hour not in (14, 15):
+        return antes
+    dias = dias_sin_publicar()
+    if dias is None:
+        return antes
+    viejos = dias > DATOS_VIEJOS_DIAS
+    if viejos and not antes.get('datosViejos'):
+        avisar('Kae: datos sin actualizar', f'Hace {int(dias)} dias que no cambian portadas, generos ni temporadas. '
+               'Mira GitHub > kae-app > Actions (y los minutos gastados en Billing).')
+    estado = {k: v for k, v in antes.items() if k != 'datosViejos'}
+    if viejos:
+        estado['datosViejos'] = True
+    if estado != antes:
+        ESTADO.write_text(json.dumps(estado, ensure_ascii=False), encoding='utf-8')
+    return estado
 def caida_confirmada(base):
     """Sigue sin contestar al minuto y a los 3 minutos: caída, no lentitud pasajera (como el vigía del PC)."""
     for espera in (60, 120):
@@ -113,19 +163,21 @@ def autocurar(antes, base, caido):
 
 def main():
     base = dominio_actual()
-    caido = False
+    antes = revisar_datos(leer_estado())
+    caido, original = False, json.dumps(antes, sort_keys=True)
     try:
         fallos = comprobar(base)
     except OSError as e:
-        fallos = [f'sin respuesta de {base}: {e}']
+        # Una vez sin responder es lentitud pasajera o que no quiso atender a GitHub: cuenta si sigue igual al minuto y a los 3.
         caido = caida_confirmada(base)
-    antes = json.loads(ESTADO.read_text()) if ESTADO.exists() else {'fallos': []}
+        if not caido:
+            print(f'sin respuesta un momento (luego sí): {e}')
+            return
+        fallos = [f'sin respuesta de {base}: {e}']
     cambios = autocurar(antes, base, caido)
     if cambios:
         antes['cambios'] = cambios
-    ESTADO.write_text(json.dumps(antes, ensure_ascii=False), encoding='utf-8')
-    if fallos != antes.get('fallos'):
-        caido = any(f.startswith('sin respuesta') for f in fallos)
+    if claves(fallos) != claves(antes.get('fallos', [])):
         if fallos:
             avisar('Kae: AnimeAV1 cambio', '\n'.join(fallos) + '\n\nCambiar dominio: GitHub > kae-datos > Actions > Cambiar dominio',
                    boton='Cambiar a respaldo' if caido else None)
@@ -133,6 +185,8 @@ def main():
             avisar('Kae: todo bien otra vez', f'AnimeAV1 ({base}) se lee bien. Si pasaste las apps a respaldo: botón → '
                    'Run workflow → fuente: animeav1.', boton='Volver a AnimeAV1')
         antes['fallos'] = fallos
+    # Solo si algo cambió: cada cambio de este archivo es un commit en el espejo.
+    if json.dumps(antes, sort_keys=True) != original:
         ESTADO.write_text(json.dumps(antes, ensure_ascii=False), encoding='utf-8')
     print('OK' if not fallos else 'FALLOS: ' + ' | '.join(fallos))
 
